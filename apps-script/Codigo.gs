@@ -1,10 +1,9 @@
 /**
  * Inventario de Licores ZONA K — Apps Script de la hoja de configuración.
  *
- * Las páginas (GitHub Pages) llaman a este script para:
- *   GET  ?action=config                     → licores: pestaña "Configuracion" (tragos, tara y peso lleno)
- *   GET  ?action=config&inventario=vinos    → vinos: pestaña "Vinos" (copas por botella)
- *   POST {action:"enviar", inventario:...}  → guarda un inventario terminado en "Conteos" y "Envios"
+ * La página (GitHub Pages) llama a este script para:
+ *   GET  ?action=config   → lee la pestaña "Configuracion" (tragos, tara y peso lleno por botella)
+ *   POST {action:"enviar"} → guarda un inventario terminado en "Conteos" y "Envios"
  *
  * INSTALACIÓN (una sola vez):
  * 1. Abre la hoja "Inventario Licores ZONA K - Configuración" en Drive.
@@ -18,9 +17,7 @@
  * editar (lápiz) → Versión: "Nueva versión". Así la URL no cambia.
  */
 
-var VERSION = 2;
-var HOJAS_CONFIG = { licores: 'Configuracion', vinos: 'Vinos' };
-var NOMBRES_INVENTARIO = { licores: 'Licores', vinos: 'Vinos' };
+var HOJA_CONFIG = 'Configuracion';
 var HOJA_CONTEOS = 'Conteos';
 var HOJA_ENVIOS = 'Envios';
 var HOJA_AJUSTES = 'Ajustes';
@@ -28,8 +25,8 @@ var HOJA_AJUSTES = 'Ajustes';
 function doGet(e) {
   var action = String((e && e.parameter && e.parameter.action) || '').toLowerCase();
   try {
-    if (action === 'config') return json_(leerConfig_(inventario_(e.parameter.inventario)));
-    if (action === 'ping') return json_({ ok: true, version: VERSION, pin: !!pinConteo_() });
+    if (action === 'config') return json_(leerConfig_());
+    if (action === 'ping') return json_({ ok: true, pin: !!pinConteo_() });
     return json_({ ok: false, error: 'Acción desconocida.' });
   } catch (err) {
     return json_({ ok: false, error: String(err && err.message || err) });
@@ -53,13 +50,11 @@ function doPost(e) {
 
 // ---------------------------------------------------------------- lectura
 
-function leerConfig_(inventario) {
-  var nombreHoja = HOJAS_CONFIG[inventario];
-  var sh = hoja_(nombreHoja);
+function leerConfig_() {
+  var sh = hoja_(HOJA_CONFIG);
   var values = sh.getDataRange().getValues();
-  if (values.length < 2) return { ok: true, inventario: inventario, version: VERSION, categorias: [], productos: 0 };
-  var col = indices_(values[0], ['Categoria', 'Tipo', 'Codigo', 'Producto', 'Tragos_por_botella', 'Copas_por_botella', 'Tara_g', 'Peso_lleno_g', 'Activo', 'Tragos_por_verificar'], nombreHoja);
-  if (col.Tragos_por_botella < 0) col.Tragos_por_botella = col.Copas_por_botella;
+  if (values.length < 2) return { ok: true, categorias: [], productos: 0 };
+  var col = indices_(values[0], ['Categoria', 'Tipo', 'Codigo', 'Producto', 'Tragos_por_botella', 'Tara_g', 'Peso_lleno_g', 'Activo', 'Tragos_por_verificar']);
 
   var orden = [], porNombre = {}, vistos = {}, total = 0;
   for (var r = 1; r < values.length; r++) {
@@ -72,7 +67,7 @@ function leerConfig_(inventario) {
     if (vistos[codigo]) continue; // código repetido: se usa la primera fila
     vistos[codigo] = true;
 
-    var tipo = col.Tipo >= 0 && String(row[col.Tipo] || '').trim().toLowerCase().indexOf('uni') === 0 ? 'unit' : 'bottle';
+    var tipo = String(row[col.Tipo] || '').trim().toLowerCase().indexOf('uni') === 0 ? 'unit' : 'bottle';
     var key = categoria.toUpperCase();
     if (!porNombre[key]) {
       porNombre[key] = { name: categoria, type: tipo, items: [] };
@@ -81,14 +76,14 @@ function leerConfig_(inventario) {
     porNombre[key].items.push({
       code: codigo,
       name: nombre,
-      tragos: col.Tragos_por_botella >= 0 ? num_(row[col.Tragos_por_botella]) : 0,
-      tare: col.Tara_g >= 0 ? num_(row[col.Tara_g]) : 0,
-      fullWeight: col.Peso_lleno_g >= 0 ? num_(row[col.Peso_lleno_g]) : 0,
+      tragos: num_(row[col.Tragos_por_botella]),
+      tare: num_(row[col.Tara_g]),
+      fullWeight: num_(row[col.Peso_lleno_g]),
       assumed: col.Tragos_por_verificar >= 0 && String(row[col.Tragos_por_verificar] || '').trim().toUpperCase() === 'SI'
     });
     total++;
   }
-  return { ok: true, inventario: inventario, version: VERSION, categorias: orden, productos: total, pin: !!pinConteo_(), leido: new Date().toISOString() };
+  return { ok: true, categorias: orden, productos: total, pin: !!pinConteo_(), leido: new Date().toISOString() };
 }
 
 // ---------------------------------------------------------------- escritura
@@ -102,7 +97,6 @@ function guardarConteo_(b) {
   var responsable = String(b.responsable || '').trim();
   var fecha = String(b.fecha || '').trim();
   var items = Array.isArray(b.items) ? b.items : [];
-  var inventario = NOMBRES_INVENTARIO[inventario_(b.inventario)];
   if (!id || !responsable || !fecha) return { ok: false, error: 'Faltan la fecha o el responsable.' };
   if (!items.length) return { ok: false, error: 'El inventario no tiene productos.' };
 
@@ -129,8 +123,7 @@ function guardarConteo_(b) {
         it.tipo === 'unit' ? num_(it.unidades) : '',
         num_(it.cantidad),
         it.tipo === 'unit' ? 'Unidad' : 'Botella',
-        texto_(it.detalle),
-        inventario
+        texto_(it.detalle)
       ];
     });
     var conteos = hoja_(HOJA_CONTEOS);
@@ -143,7 +136,7 @@ function guardarConteo_(b) {
       if (it.tipo === 'unit') unidades += c; else botellas += c;
     });
     envios.appendRow([id, ahora, fecha, responsable, texto_(b.modo), contados,
-      Math.round(botellas * 100) / 100, Math.round(unidades * 100) / 100, inventario]);
+      Math.round(botellas * 100) / 100, Math.round(unidades * 100) / 100]);
 
     return { ok: true, id: id, filas: filas.length };
   } finally {
@@ -152,11 +145,6 @@ function guardarConteo_(b) {
 }
 
 // ---------------------------------------------------------------- utilidades
-
-function inventario_(v) {
-  var s = String(v || '').trim().toLowerCase();
-  return HOJAS_CONFIG[s] ? s : 'licores';
-}
 
 function pinConteo_() {
   var sh = SpreadsheetApp.getActive().getSheetByName(HOJA_AJUSTES);
@@ -174,12 +162,12 @@ function hoja_(nombre) {
   return sh;
 }
 
-function indices_(header, nombres, nombreHoja) {
+function indices_(header, nombres) {
   var norm = header.map(function (h) { return String(h).trim().toLowerCase(); });
   var out = {};
   nombres.forEach(function (n) { out[n] = norm.indexOf(n.toLowerCase()); });
   ['Categoria', 'Codigo', 'Producto'].forEach(function (n) {
-    if (out[n] < 0) throw new Error('Falta la columna "' + n + '" en la pestaña ' + nombreHoja + '.');
+    if (out[n] < 0) throw new Error('Falta la columna "' + n + '" en la pestaña ' + HOJA_CONFIG + '.');
   });
   return out;
 }
