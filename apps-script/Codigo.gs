@@ -17,6 +17,8 @@
  * editar (lápiz) → Versión: "Nueva versión". Así la URL no cambia.
  */
 
+var INVENTARIO = 'licores';
+var VERSION = 2; // 2: tipo "Litro" (jugos) además de Botella y Unidad
 var HOJA_CONFIG = 'Configuracion';
 var HOJA_CONTEOS = 'Conteos';
 var HOJA_ENVIOS = 'Envios';
@@ -26,7 +28,7 @@ function doGet(e) {
   var action = String((e && e.parameter && e.parameter.action) || '').toLowerCase();
   try {
     if (action === 'config') return json_(leerConfig_());
-    if (action === 'ping') return json_({ ok: true, pin: !!pinConteo_() });
+    if (action === 'ping') return json_({ ok: true, inventario: INVENTARIO, version: VERSION, pin: !!pinConteo_() });
     return json_({ ok: false, error: 'Acción desconocida.' });
   } catch (err) {
     return json_({ ok: false, error: String(err && err.message || err) });
@@ -53,7 +55,7 @@ function doPost(e) {
 function leerConfig_() {
   var sh = hoja_(HOJA_CONFIG);
   var values = sh.getDataRange().getValues();
-  if (values.length < 2) return { ok: true, categorias: [], productos: 0 };
+  if (values.length < 2) return { ok: true, inventario: INVENTARIO, version: VERSION, categorias: [], productos: 0 };
   var col = indices_(values[0], ['Categoria', 'Tipo', 'Codigo', 'Producto', 'Tragos_por_botella', 'Tara_g', 'Peso_lleno_g', 'Activo', 'Tragos_por_verificar']);
 
   var orden = [], porNombre = {}, vistos = {}, total = 0;
@@ -67,7 +69,8 @@ function leerConfig_() {
     if (vistos[codigo]) continue; // código repetido: se usa la primera fila
     vistos[codigo] = true;
 
-    var tipo = String(row[col.Tipo] || '').trim().toLowerCase().indexOf('uni') === 0 ? 'unit' : 'bottle';
+    var tipoTxt = String(row[col.Tipo] || '').trim().toLowerCase();
+    var tipo = tipoTxt.indexOf('uni') === 0 ? 'unit' : (tipoTxt.indexOf('lit') === 0 ? 'liter' : 'bottle');
     var key = categoria.toUpperCase();
     if (!porNombre[key]) {
       porNombre[key] = { name: categoria, type: tipo, items: [] };
@@ -83,7 +86,7 @@ function leerConfig_() {
     });
     total++;
   }
-  return { ok: true, categorias: orden, productos: total, pin: !!pinConteo_(), leido: new Date().toISOString() };
+  return { ok: true, inventario: INVENTARIO, version: VERSION, categorias: orden, productos: total, pin: !!pinConteo_(), leido: new Date().toISOString() };
 }
 
 // ---------------------------------------------------------------- escritura
@@ -113,16 +116,19 @@ function guardarConteo_(b) {
     }
 
     var ahora = new Date();
+    var medida = { unit: 'Unidad', liter: 'Litro' };
     var filas = items.map(function (it) {
+      var porConteo = !!medida[it.tipo]; // por unidad o por litro: sin botellas llenas ni abierta
+      var unidadMedida = medida[it.tipo] || 'Botella';
       return [
         id, ahora, fecha, responsable,
         texto_(it.categoria), "'" + texto_(it.codigo), texto_(it.producto),
-        it.tipo === 'unit' ? 'Unidad' : 'Botella',
-        it.tipo === 'unit' ? '' : num_(it.llenas),
-        it.tipo === 'unit' ? '' : num_(it.abierta),
-        it.tipo === 'unit' ? num_(it.unidades) : '',
+        unidadMedida,
+        porConteo ? '' : num_(it.llenas),
+        porConteo ? '' : num_(it.abierta),
+        porConteo ? num_(it.unidades) : '',
         num_(it.cantidad),
-        it.tipo === 'unit' ? 'Unidad' : 'Botella',
+        unidadMedida,
         texto_(it.detalle)
       ];
     });
@@ -133,7 +139,7 @@ function guardarConteo_(b) {
     items.forEach(function (it) {
       var c = num_(it.cantidad);
       if (c > 0) contados++;
-      if (it.tipo === 'unit') unidades += c; else botellas += c;
+      if (it.tipo === 'unit') unidades += c; else if (it.tipo !== 'liter') botellas += c;
     });
     envios.appendRow([id, ahora, fecha, responsable, texto_(b.modo), contados,
       Math.round(botellas * 100) / 100, Math.round(unidades * 100) / 100]);

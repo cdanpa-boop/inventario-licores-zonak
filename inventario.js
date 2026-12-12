@@ -15,6 +15,14 @@ let categories = DATA.map((cat, ci) => ({
   }))
 }));
 
+// Categorías que no se cuentan por botella: por unidad (aguas, gaseosas, cervezas) o por litro (jugos).
+const CONTEO_TIPOS = {
+  unit:  { plural: 'unidades', titulo: 'Unidades', tag: 'por unidad', medida: 'Unidad', tipoTxt: 'Por unidad' },
+  liter: { plural: 'litros',   titulo: 'Litros',   tag: 'por litro',  medida: 'Litro',  tipoTxt: 'Por litro' }
+};
+function porConteo(cat){ return cat.type === 'unit' || cat.type === 'liter'; }
+function tipoConteo(cat){ return CONTEO_TIPOS[cat.type] || CONTEO_TIPOS.unit; }
+
 // --- Persistencia local (para no perder el conteo al recargar la página) ---
 const STORAGE_KEY = INV.claves.estado;
 const THEME_KEY = 'zonak_inventario_tema_v1';
@@ -214,11 +222,12 @@ function render(filterText, catFilter){
     if (items.length === 0) return;
     anyVisible = true;
 
-    const isUnit = cat.type === 'unit';
+    const isUnit = porConteo(cat);
+    const tc = tipoConteo(cat);
     let catSubText;
     if (isUnit){
       const subUnits = cat.items.reduce((s,it)=> s + (it.units||0), 0);
-      catSubText = `<b>${subUnits}</b> unidades`;
+      catSubText = `<b>${fmtNum(subUnits)}</b> ${tc.plural}`;
     } else {
       const subBottles = cat.items.reduce((s,it)=> s + equivBottles(it), 0);
       catSubText = `<b>${fmt(subBottles)}</b> botellas`;
@@ -232,7 +241,7 @@ function render(filterText, catFilter){
       <div class="cat-head">
         <div class="cat-title">
           <span class="name">${esc(cat.name)}</span>
-          <span class="tag">${isUnit ? 'por unidad' : 'por botella'}</span>
+          <span class="tag">${isUnit ? tc.tag : 'por botella'}</span>
           <span class="count">${items.length} ítem${items.length===1?'':'s'}</span>
         </div>
         <div class="cat-right">
@@ -258,7 +267,7 @@ function render(filterText, catFilter){
           </div>
           <div class="row-controls">
             <div class="field stepper-field">
-              <label>Unidades</label>
+              <label>${tc.titulo}</label>
               <div class="total-num">${fmtNum(item.units || 0)}</div>
               <div class="stepper">
                 <button type="button" class="step-btn minus" data-field="units">−</button>
@@ -413,11 +422,11 @@ function recalcRow(row, item, catDiv, cat){
 }
 
 function updateCatSub(catDiv, cat){
-  const isUnit = cat.type === 'unit';
+  const isUnit = porConteo(cat);
   let text;
   if (isUnit){
     const subUnits = cat.items.reduce((s,it)=> s + (it.units||0), 0);
-    text = `<b>${subUnits}</b> unidades`;
+    text = `<b>${fmtNum(subUnits)}</b> ${tipoConteo(cat).plural}`;
   } else {
     const subBottles = cat.items.reduce((s,it)=> s + equivBottles(it), 0);
     text = `<b>${fmt(subBottles)}</b> botellas`;
@@ -460,9 +469,9 @@ function updateSummary(){
   categories.forEach(cat=>{
     cat.items.forEach(it=>{
       totalItems++;
-      if (cat.type === 'unit'){
+      if (porConteo(cat)){
         if (it.units>0) counted++;
-        units += (it.units||0);
+        if (cat.type === 'unit') units += (it.units||0);
       } else {
         if (it.full>0 || (it.weightUnits>0)) counted++;
         bottles += equivBottles(it);
@@ -525,10 +534,10 @@ document.getElementById('exportXlsx').addEventListener('click', ()=>{
     .concat(conPeso ? ['Tara_g','Peso_lleno_g'] : [])
     .concat(['Botella_abierta_equiv','Cantidad','Unidad_de_medida']));
   categories.forEach(cat=>{
-    const isUnit = cat.type === 'unit';
+    const isUnit = porConteo(cat);
     cat.items.forEach(it=>{
       if (isUnit){
-        rows.push([cat.name, it.code, it.name, '', ''].concat(conPeso ? ['', ''] : []).concat(['', it.units||0, 'Unidad']));
+        rows.push([cat.name, it.code, it.name, '', ''].concat(conPeso ? ['', ''] : []).concat(['', it.units||0, tipoConteo(cat).medida]));
       } else {
         rows.push([cat.name, it.code, it.name, it.tragos, it.full||0]
           .concat(conPeso ? [it.tare||0, it.fullWeight||0] : [])
@@ -549,10 +558,10 @@ document.getElementById('exportXlsx').addEventListener('click', ()=>{
     ['Categoria','Tipo','Cantidad total','Unidad_de_medida']
   ];
   categories.forEach(cat=>{
-    const isUnit = cat.type === 'unit';
+    const isUnit = porConteo(cat);
     if (isUnit){
       const subUnits = cat.items.reduce((s,it)=> s + (it.units||0), 0);
-      resumen.push([cat.name, 'Por unidad', subUnits, 'Unidad']);
+      resumen.push([cat.name, tipoConteo(cat).tipoTxt, Number(subUnits.toFixed(2)), tipoConteo(cat).medida]);
     } else {
       const subBottles = cat.items.reduce((s,it)=> s + equivBottles(it), 0);
       resumen.push([cat.name, 'Por botella', Number(subBottles.toFixed(2)), 'Botella']);
@@ -743,7 +752,7 @@ function applyConfig(cfgCats){
   const used = {};
   const next = cfgCats.map(c => ({
     name: String(c.name),
-    type: c.type === 'unit' ? 'unit' : 'bottle',
+    type: (c.type === 'unit' || c.type === 'liter') ? c.type : 'bottle',
     items: (c.items || []).map(src => {
       const code = String(src.code);
       const old = prev[code] ? prev[code].it : null;
@@ -790,7 +799,7 @@ function readCachedConfig(){
 // Al abrir, usa la última configuración descargada mientras llega la de la hoja.
 (function(){
   const cached = readCachedConfig();
-  if(cached){
+  if(cached && (Number(cached.version) || 0) >= (INV.versionScript || 1)){
     applyConfig(cached.categorias);
     remotePinRequired = !!cached.pin;
     scriptVersion = Number(cached.version) || 0;
@@ -813,6 +822,11 @@ function loadRemoteConfig(manual){
     if(!res || !res.ok) throw new Error((res && res.error) || 'respuesta inválida');
     if((res.inventario || 'licores') !== INV.id) throw new Error(`el Apps Script de la hoja aún no tiene la versión con ${INV.nombre.toLowerCase()}`);
     scriptVersion = Number(res.version) || 1;
+    if(scriptVersion < (INV.versionScript || 1)){
+      const e = new Error('el Apps Script de la hoja necesita actualizarse');
+      e.versionVieja = true;
+      throw e;
+    }
     if(!Array.isArray(res.categorias) || !res.categorias.length) throw new Error(`la pestaña ${INV.hoja} está vacía`);
     remotePinRequired = !!res.pin;
     const kept = applyConfig(res.categorias);
@@ -824,7 +838,17 @@ function loadRemoteConfig(manual){
     setSync('ok', `Configuración tomada de la hoja: ${res.productos} productos · ${fmtHora(res.leido)}`
       + (kept ? ` · ${kept} producto(s) con conteo ya no están activos en la hoja` : '') + sheetLink());
   }).catch(err => {
-    const cached = readCachedConfig();
+    if(err && err.versionVieja){
+      // La hoja ya tiene la estructura nueva pero el script no: se usa el catálogo de la página (conserva lo contado).
+      applyConfig(DATA);
+      refreshCatFilterOptions();
+      rerender();
+      setSync('err', `No se pudo leer la hoja (el Apps Script de la hoja necesita actualizarse). Se usa la configuración incluida en la página.` + sheetLink());
+      if(manual) alert('El Apps Script de la hoja necesita actualizarse. Mientras tanto se usa la configuración incluida en la página.');
+      return;
+    }
+    const c0 = readCachedConfig();
+    const cached = c0 && (Number(c0.version) || 0) >= (INV.versionScript || 1) ? c0 : null; // la caché de una versión anterior no se usa
     const why = err && err.name === 'AbortError' ? 'la hoja tardó demasiado en responder' : (err && err.message || err);
     setSync('err', `No se pudo leer la hoja (${esc(why)}). `
       + (cached ? `Se usa la última configuración descargada (${fmtHora(cached.at)}).` : 'Se usa la configuración incluida en la página.')
@@ -840,7 +864,7 @@ let sending = false;
 function inventoryTotals(){
   let counted = 0, bottles = 0, units = 0;
   categories.forEach(cat => cat.items.forEach(it => {
-    if(cat.type === 'unit'){ units += (it.units || 0); if((it.units||0) > 0) counted++; }
+    if(porConteo(cat)){ if(cat.type === 'unit') units += (it.units || 0); if((it.units||0) > 0) counted++; }
     else { bottles += equivBottles(it); if((it.full||0) > 0 || (it.weightUnits||0) > 0) counted++; }
   }));
   return { counted, bottles, units };
@@ -849,9 +873,9 @@ function inventoryTotals(){
 function buildItems(){
   const items = [];
   categories.forEach(cat => cat.items.forEach(it => {
-    const unit = cat.type === 'unit';
+    const unit = porConteo(cat);
     items.push({
-      categoria: cat.name, codigo: String(it.code), producto: it.name, tipo: unit ? 'unit' : 'bottle',
+      categoria: cat.name, codigo: String(it.code), producto: it.name, tipo: unit ? cat.type : 'bottle',
       llenas: it.full || 0, abierta: it.weightUnits || 0, unidades: it.units || 0,
       cantidad: unit ? (it.units || 0) : Math.round(equivBottles(it) * 100) / 100,
       detalle: formatDeltaLog(it.log)
@@ -878,8 +902,8 @@ sendBtn.addEventListener('click', ()=>{
     alert('La página aún no está conectada a la hoja de Google. Mientras tanto usa "Exportar Excel".');
     return;
   }
-  if(INV.id !== 'licores' && scriptVersion < 2){
-    alert(`El Apps Script de la hoja todavía no está actualizado para recibir ${INV.nombre.toLowerCase()}. Mientras tanto usa "Exportar Excel".`);
+  if(scriptVersion < (INV.versionScript || 1)){
+    alert(`El Apps Script de la hoja todavía no está actualizado para esta versión de la página. Mientras tanto usa "Exportar Excel".`);
     return;
   }
   if(!metaIsComplete()){
