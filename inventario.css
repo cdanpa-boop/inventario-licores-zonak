@@ -812,9 +812,3 @@
     .config-row input.cmini{width:100%;}
   }
 
-  /* --- Navegación entre inventarios --- */
-  .inv-nav{display:flex;gap:6px;margin:14px 0 4px;}
-  .inv-nav a{font-family:var(--font-mono);font-size:12px;letter-spacing:.08em;text-transform:uppercase;text-decoration:none;
-    color:var(--ink-dim);border:1px solid var(--line);border-radius:999px;padding:5px 14px;}
-  .inv-nav a:hover{border-color:var(--gold);color:var(--gold);}
-  .inv-nav a[aria-current="page"]{background:var(--gold);border-color:var(--gold);color:var(--btn-primary-text);}
